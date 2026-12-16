@@ -1,13 +1,10 @@
 
-import { acceptFriendRequest, blockUser, removeFriend } from "../../../backend/src/services/FriendShipService.js";
 import { authService } from "./auth.js";
 import { Conversation } from "../pages/renderChatBox.js";
-import { updateUserLastSeen } from "../../../backend/src/services/userService.js";
 import { router } from "../router.js";
 //maybe we should move this outside the code
-const API_URL = (process.env.NODE_ENV === "production" 
-  ? "https://" : "http://")
-    + window.location.hostname + ':3000/api';
+// Same origin as the page: Vite proxies /api in dev, the backend serves the front in prod.
+const API_URL = '/api';
 
 // console.log(API_URL);
 // console.log(window.location);
@@ -141,10 +138,10 @@ export const userApi = {
           body: JSON.stringify(TwoFAData)
     }),
 
-    logout : (userId : string) =>
-      fetchApi<void>(`/logout/${userId}`,{
+    logout : () =>
+      fetchApi<void>(`/logout`,{
         method: 'POST',
-        body : JSON.stringify({userId})
+        body : JSON.stringify({})
       }),
 
     getUserById : (id : string) =>
@@ -157,54 +154,54 @@ export const userApi = {
         method: 'GET',
     }),
 
-    updateUser : (userId : string, UserUpdateData: {username?: string, email?: string, avatar_url?: string}) =>
-      fetchApi<{user: any}>(`/updateUser/${userId}`,{
+    updateUser : (UserUpdateData: {username?: string, email?: string, avatar_url?: string}) =>
+      fetchApi<{user: any}>(`/updateUser`,{
         method: 'POST',
         body: JSON.stringify(UserUpdateData)
     }),
 
 
-    TwoFaIsActive : (userId : string) => {
-      return fetchApi<{bool : Boolean}>(`/TwoFaIsActive/${userId}`, {
+    TwoFaIsActive : () => {
+      return fetchApi<{bool : Boolean}>(`/TwoFaIsActive`, {
         method : 'GET'
       })
     },
-    updatePassword : (userId: string, updatePasswordData: {actualPass: string, newPass : string}) => 
-      fetchApi<{User: any}>(`/updatePassword/${userId}`, {
+    updatePassword : (updatePasswordData: {actualPass: string, newPass : string}) => 
+      fetchApi<{success: boolean, AccessToken: string}>(`/updatePassword`, {
         method: 'POST',
         body: JSON.stringify(updatePasswordData)
     }),
-    changeTwoFaOption : (userId : string, isActivated : Boolean) => {
-      return fetchApi<{bool : Boolean}>(`/changeTwoFaOption/${userId}`, {
+    changeTwoFaOption : (isActivated : Boolean) => {
+      return fetchApi<{bool : Boolean, AccessToken?: string}>(`/changeTwoFaOption`, {
         method: 'POST',
         body: JSON.stringify({isActivated})
       })
     },
     //get complete friend list 
-    getFriends : (userId : string) => {
-      return fetchApi<{friends: any}>(`/friends/${userId}`, {
+    getFriends : () => {
+      return fetchApi<{friends: any}>(`/friends`, {
         method : 'GET'
       })
     },
-    addFriend : (userId : string, friendName : string) => {
-      return fetchApi<{friends: any}>(`/AddFriend/${userId}`, {
+    addFriend : (friendName : string) => {
+      return fetchApi<{friends: any}>(`/AddFriend`, {
         method : 'POST',
         body: JSON.stringify({friendName})
       })
     },
-    getPendingRequests : (userId : string) => {
-      return fetchApi<{FriendList: any}>(`/PendingRequests/${userId}`, {
+    getPendingRequests : () => {
+      return fetchApi<{FriendList: any}>(`/PendingRequests`, {
         method : 'GET'
       })
     },
-    acceptFriendRequest : (userId : string, friendId : string) => {
-      return fetchApi<{friends: any}>(`/acceptFriendRequest/${userId}`, {
+    acceptFriendRequest : (friendId : string) => {
+      return fetchApi<{friends: any}>(`/acceptFriendRequest`, {
         method : 'POST',
         body: JSON.stringify({friendId})
       })
     },
-    rejectFriendRequest : (userId : string, friendId : string) => {
-      return fetchApi<{friends: any}>(`/rejectFriendRequest/${userId}`, {
+    rejectFriendRequest : (friendId : string) => {
+      return fetchApi<{friends: any}>(`/rejectFriendRequest`, {
         method : 'POST',
         body: JSON.stringify({friendId})
       })
@@ -367,17 +364,17 @@ export const userApi = {
       });
     },
 
-    activateTournament: (userId: string) =>{
+    activateTournament: () =>{
       return fetchApi<any>('/tournament/isactive', {
         method: 'POST',
-        body: JSON.stringify({userId})
+        body: JSON.stringify({})
       })
     },
 
-    deactivateTournament: (userId: string) =>{
+    deactivateTournament: () =>{
       return fetchApi<any>('/tournament/deactivate', {
         method: 'POST',
-        body: JSON.stringify({userId})
+        body: JSON.stringify({})
       })
     },
 
@@ -464,31 +461,31 @@ export const userApi = {
       })
     },
     
-    removeFriend : (userId : string, friendId : string)=> {
-      return fetchApi<{friends : any}>(`/removeFriend/${userId}`, {
+    removeFriend : (friendId : string)=> {
+      return fetchApi<{friends : any}>(`/removeFriend`, {
         method : 'POST',
         body: JSON.stringify({friendId})
       })
     },
-    blockUser : (userId : string, friendId : string) => {
-      return fetchApi<{friends : any}>(`/blockUser/${userId}`, {
+    blockUser : (friendId : string) => {
+      return fetchApi<{friends : any}>(`/blockUser`, {
         method : 'POST',
         body : JSON.stringify({friendId})
       })
     },
-    unblockUser : (userId : string, friendId : string) => {
-      return fetchApi<{friends : any}>(`/unblockUser/${userId}`, {
+    unblockUser : (friendId : string) => {
+      return fetchApi<{friends : any}>(`/unblockUser`, {
         method : 'POST',
         body : JSON.stringify({friendId})
       })
     },
-    getConvAndMsg : (userId : string) => {
-      return fetchApi<{Msg : Conversation}>(`/getConvAndMsg/${userId}`,{
+    getConvAndMsg : () => {
+      return fetchApi<{Msg : Conversation}>(`/getConvAndMsg`,{
         method : 'GET'
       })
     },
-    createConversation : (userId : string, friendUsername : string) => {
-      return fetchApi<{Msg : any}>(`/createConversation/${userId}`, {
+    createConversation : (friendUsername : string) => {
+      return fetchApi<{Msg : any}>(`/createConversation`, {
         method : 'POST',
         body: JSON.stringify({friendUsername})
       })
@@ -499,15 +496,15 @@ export const userApi = {
         body: JSON.stringify({convId})
       })
     },
-    getBlockedUsers : (userId : string) => {
-      return fetchApi<{friends : any}>(`/getBlockedUsers/${userId}`, {
+    getBlockedUsers : () => {
+      return fetchApi<{friends : any}>(`/getBlockedUsers`, {
         method : 'GET'
       })
     },
-    updateUserLastSeen : (userId : string) => {
-      return fetchApi<{user : any}>(`/updateUserLastSeen/${userId}`, {
+    updateUserLastSeen : () => {
+      return fetchApi<{user : any}>(`/updateUserLastSeen`, {
         method : 'POST',
-        body : JSON.stringify({userId})
+        body : JSON.stringify({})
       })
     },
     getMessageFromConv : (convId : string) => {
@@ -515,37 +512,30 @@ export const userApi = {
         method : 'GET'
       })
     },
-    updateUserOnlineStatus : (userId : string) => {
-      return fetchApi<{user : any}>(`/updateUserOnlineStatus/${userId}`, {
+    updateUserOnlineStatus : () => {
+      return fetchApi<{user : any}>(`/updateUserOnlineStatus`, {
         method : 'POST',
-        body : JSON.stringify({userId})
+        body : JSON.stringify({})
       })
     },
-    VerifyUserOnlineStatus : (userId : string) => {
-      return fetchApi<{user : any}>(`/VerifyUserOnlineStatus/${userId}`, {
+    VerifyUserOnlineStatus : () => {
+      return fetchApi<{user : any}>(`/VerifyUserOnlineStatus`, {
         method : 'POST',
-        body : JSON.stringify({userId})
+        body : JSON.stringify({})
       })
     },
-    checkIfConversationExists : (userId : string, friendId : string) => {
-      return fetchApi<{Msg : any}>(`/checkIfConversationExists/${userId}`, {
+    checkIfConversationExists : (friendId : string) => {
+      return fetchApi<{Msg : any}>(`/checkIfConversationExists`, {
         method : 'POST',
         body : JSON.stringify({friendId})
       })
     },
-    UploadProfilAvatar : async (userId : string, avatar_url : FormData) => {
-      const token = authService.getAccessToken();
-      if(!token){
-        try{
-            //("tentative de rafraichissement de token depuis le front")
-            await authService.refreshToken();
-        }
-        catch(err){
-            //console.log("Erreur 675 :", err);
-            throw err;
-        }
+    UploadProfilAvatar : async (avatar_url : FormData) => {
+      const token = await authService.getValidAccessToken(); // refreshed if expired
+      if (!token) {
+        throw new Error('Not authenticated');
       }
-      const response = await fetch(`${API_URL}/UploadProfilAvatar/${userId}`, {
+      const response = await fetch(`${API_URL}/UploadProfilAvatar`, {
           method: 'POST',
           credentials: 'include',
           headers: {
@@ -567,6 +557,14 @@ export const userApi = {
           method: 'GET',
       });
     },
+    pongStart: (player1_id: number, matchId: number) =>
+      fetchApi<any>('/ws/pong/start', { method: 'POST', body: JSON.stringify({ player1_id, matchId }) }),
+    pongReset: (matchId: number) =>
+      fetchApi<any>('/ws/pong/reset', { method: 'POST', body: JSON.stringify({ matchId }) }),
+    pongKeyDown: (key: string, player_id: number, matchId: number) =>
+      fetchApi<void>('/ws/pong/keydown', { method: 'POST', body: JSON.stringify({ key, player_id, matchId }) }),
+    pongKeyUp: (key: string, player_id: number, matchId: number) =>
+      fetchApi<void>('/ws/pong/keyup', { method: 'POST', body: JSON.stringify({ key, player_id, matchId }) }),
     createAI: async () => {
       return fetchApi<{userId: number, username: string}>('/create-user-ai', {
         method: 'GET'

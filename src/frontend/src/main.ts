@@ -42,7 +42,7 @@ async function init_app() {
     const userId = await authService.getUserId();
     if(userId){
       //console.log("USER IS UPDATING ONLINE STATUS")
-      const response = await userApi.VerifyUserOnlineStatus(userId);
+      const response = await userApi.VerifyUserOnlineStatus();
       //console.log(response);
     }
 }

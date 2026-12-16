@@ -3,7 +3,8 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
-const API_URL = (process.env.NODE_ENV === "production" ? "https://" : "http://") + 'localhost:3000/api';
+// Same public entry point as the browser (Vite proxy in dev, backend in prod).
+const API_URL = process.env.API_URL || 'https://localhost:3001/api';
 
 let API_KEY= null;
 let SESSION = false;
@@ -139,6 +140,7 @@ const start = async () => {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
+            'Authorization': `Bearer ${API_KEY}`,
           },
           body: JSON.stringify({ player1_id, player1}),
 
@@ -181,6 +183,7 @@ const score = async (name) => {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
+            'Authorization': `Bearer ${API_KEY}`,
           },
           body: JSON.stringify({ player_id, match_id }),
 
@@ -208,6 +211,7 @@ const status = async () => {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
+            'Authorization': `Bearer ${API_KEY}`,
           },
           body: JSON.stringify({ match_id }),
 
@@ -257,6 +261,7 @@ const endGame = async (winner_id) => {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
+            'Authorization': `Bearer ${API_KEY}`,
           },
           body: JSON.stringify({ match_id, winner_id, tournament_id }),
 
@@ -279,6 +284,7 @@ const history = async() => {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
+            'Authorization': `Bearer ${API_KEY}`,
           },
           body: JSON.stringify({ p1_id }),
 
@@ -315,6 +321,7 @@ async function tournamentPlayer() {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
+            'Authorization': `Bearer ${API_KEY}`,
         },
         body: JSON.stringify({ tournament_id }),
 

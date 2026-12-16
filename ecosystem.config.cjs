@@ -39,14 +39,7 @@ if (dev) {
       "--watch"
     ]
   });
-} else if (prod) {
-  apps.push({
-    name: "Frontend",
-    cwd: ".",
-    script: "dist/frontend/server.js",
-    interpreter: "node",
-    env: { PORT: 3001 }
-  })
 }
+// In prod there is no separate frontend process: the backend serves dist/frontend.
 
 module.exports = { apps };

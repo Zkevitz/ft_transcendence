@@ -208,7 +208,7 @@ export async function renderTournamentPage(mainElement: HTMLElement) {
     if (startTournmentBtn && currentTournament.status === "ongoing"){
       startTournmentBtn.textContent = 'Resume Tournament';
       try {
-        await userApi.activateTournament(currentLoggedUser);
+        await userApi.activateTournament();
       } catch (error: any) {
         setNavbarError(error);
         startTournmentBtn.disabled = true;
@@ -237,7 +237,7 @@ export async function renderTournamentPage(mainElement: HTMLElement) {
         return;
       }
       try {
-          await userApi.activateTournament(currentLoggedUser);
+          await userApi.activateTournament();
       } catch (error: any) {
           setNavbarError(error);
       }

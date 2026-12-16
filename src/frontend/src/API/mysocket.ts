@@ -11,6 +11,14 @@ export class MessagingService {
     setWebSocket(socket : WebSocket){
         this.socket = socket;
     }
+    // Logout: close on purpose (no reconnection)
+    close(){
+        if (this.socket) {
+            this.socket.onclose = null;
+            this.socket.close(1000, 'logout');
+        }
+        this.socket = null;
+    }
     async getWebSocket(): Promise<WebSocket | null>{
         if(!this.socket || this.socket.readyState === WebSocket.CLOSED || this.socket.readyState === WebSocket.CLOSING){
             try {
@@ -48,7 +56,13 @@ export async function connectWebSocket(): Promise<WebSocket>{
             return;
         }
         
-        const wsUrl = `${wsProtocol}//localhost:3000/api/ws/chat?userId=${userId}`;
+        const token = await authService.getValidAccessToken();
+        if (!token) {
+            reject("Utilisateur non connecté");
+            return;
+        }
+        // the server takes the user id from the token
+        const wsUrl = `${wsProtocol}//${window.location.host}/api/ws/chat?token=${encodeURIComponent(token)}`;
         //console.log("Tentative de connexion WebSocket:", wsUrl);
         
         const socket = new WebSocket(wsUrl);
@@ -161,9 +175,14 @@ export async function connectWebSocket(): Promise<WebSocket>{
             }
         };
         
-        socket.onclose = async(event) => {
+        socket.onclose = (event) => {
             //console.log('WebSocket déconnecté:', event.code, event.reason);
-            await userApi.updateUserLastSeen(userId);
+            // 4001: handshake token expired, 4003: sessions revoked (password/2FA change, logout elsewhere).
+            // Reconnect with a fresh token; this fails quietly when the session is really over.
+            // (lastSeen is now updated by the server when the socket closes)
+            if (event.code === 4001 || event.code === 4003) {
+                messagingService.getWebSocket().catch(() => {});
+            }
         };
         
         socket.onerror = (error) => {

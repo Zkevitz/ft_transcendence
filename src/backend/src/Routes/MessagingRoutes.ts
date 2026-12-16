@@ -1,14 +1,10 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 //import { SocketStream } from "@fastify/websocket";
 import { getAllMsgAndConv, createNewMessageDb } from "../services/messagingService.js";
-import { Conversation, Message, createConversation, deleteConversation, getallMsgFromConv, checkIfConversationExists } from "../services/messagingService.js";
-import { getUserByUsername, getUserById, updateUserLastSeen, updateUserOnlineStatus } from "../services/userService.js";
+import { Conversation, Message, createConversation, deleteConversation, getallMsgFromConv, checkIfConversationExists, isConversationMember } from "../services/messagingService.js";
+import { currentUserId, currentTokenExpiry, trackUserSocket } from "../auth.js";
+import { getUserByUsername, getUserById, updateUserLastSeen, VerifyUserOnlineStatus, VerifyUserOfflineStatus } from "../services/userService.js";
 
-interface ChatQuery {
-    query : {
-    userId: string;
-    }
-}
 
 interface UserIdParam {
     Params: {
@@ -30,10 +26,14 @@ export default async function messagingRoutes(fastify: FastifyInstance){
     fastify.get('/ws/chat', {websocket: true}, async (socket, req : FastifyRequest)=>{
         //console.log("✅ Client connected via CHAT WebSocket");
         
-        const {userId }= req.query as ChatQuery['query'];
+        // identity comes from the token checked by the global auth hook, not from the query string
+        const userId = currentUserId(req).toString();
         //console.log(`User ID connecté: ${userId}`);
         
         clients.set(userId, socket);
+        // closed by the server when the handshake token expires (4001) or the session is revoked (4003)
+        trackUserSocket(Number(userId), socket, currentTokenExpiry(req));
+        await VerifyUserOnlineStatus(Number(userId));
         const pingInterval = setInterval(() => {
             if (socket.readyState === socket.OPEN) {
               socket.ping?.(); // méthode spécifique à Node.js WebSocket
@@ -58,7 +58,7 @@ export default async function messagingRoutes(fastify: FastifyInstance){
                 // console.log("data Type :", data.type);
                 
                 if(data.type === 'hello'){
-                    const response = await createNewMessageDb(1, data.userId, "Bonjour bienvenue parmi nous");
+                    const response = await createNewMessageDb(1, Number(userId), "Bonjour bienvenue parmi nous");
                     // console.log(response);
                     socket.send(JSON.stringify({
                         type: 'ack',
@@ -69,7 +69,7 @@ export default async function messagingRoutes(fastify: FastifyInstance){
                 else if(data.type === 'send_message'){
                     
                     const recipientSocket = clients.get(data.recipientId.toString());
-                    const response = await createNewMessageDb(data.userId, data.recipientId, data.content);
+                    const response = await createNewMessageDb(Number(userId), data.recipientId, data.content);
                     //console.log("Message sauvegardé pour plus tard:", response);
                     
                     if (recipientSocket && recipientSocket.readyState === 1) { // 1 = OPEN
@@ -77,7 +77,7 @@ export default async function messagingRoutes(fastify: FastifyInstance){
                         recipientSocket.send(JSON.stringify({
                             type: 'new_message',
                             content: data.content,
-                            senderId: data.userId,
+                            senderId: Number(userId),
                             recipientId: data.recipientId,
                             convId : response,
                             timestamp: new Date().toLocaleDateString([], { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Paris' })
@@ -118,27 +118,31 @@ export default async function messagingRoutes(fastify: FastifyInstance){
             //console.log('WebSocket déconnecté:', event.code, event.reason);
             //console.log(`Client déconnecté (userId: ${userId})`);
             clearInterval(pingInterval);
+            // a newer socket of the same user (reconnection) already replaced this one: nothing to do
+            if (clients.get(userId) !== socket) {
+                return;
+            }
+            clients.delete(userId);
             await updateUserLastSeen(parseInt(userId));
-            await updateUserOnlineStatus(parseInt(userId));
+            await VerifyUserOfflineStatus(parseInt(userId)); // set offline (the old call toggled the status)
             for (const [clientId, client] of clients.entries()) {
                 if (clientId != userId && client.readyState === client.OPEN) {
                     client.send(JSON.stringify({type : "close_connection", newUserId : userId}));
                 }
             }
-            clients.delete(userId); 
             //console.log(`Client retiré de la Map. Nombre de clients connectés: ${clients.size}`);
         });
         
         socket.on('error', (error) => {
             //console.error(`Erreur WebSocket pour userId ${userId}:`, error);
-            clients.delete(userId);
+            if (clients.get(userId) === socket) clients.delete(userId);
         });
     });
 
-    fastify.get('/getConvAndMsg/:id', async (request : FastifyRequest, reply : FastifyReply) => {
+    fastify.get('/getConvAndMsg', async (request : FastifyRequest, reply : FastifyReply) => {
         try{
             //console.log("TESTE DE PASSAGE");
-            const userId = parseInt((request.params as UserIdParam['Params']).id);
+            const userId = currentUserId(request);
             //console.log(userId);
             const convAndMsg = await getAllMsgAndConv(userId) as Conversation;
             reply.code(200).send({convAndMsg});
@@ -147,9 +151,9 @@ export default async function messagingRoutes(fastify: FastifyInstance){
             reply.status(501).send({error : `${err} Internal Server Error`});
         }
     });
-    fastify.post('/checkIfConversationExists/:id', async (request : FastifyRequest, reply : FastifyReply) => {
+    fastify.post('/checkIfConversationExists', async (request : FastifyRequest, reply : FastifyReply) => {
         try{
-            const userId = parseInt((request.params as UserIdParam['Params']).id);
+            const userId = currentUserId(request);
             const {friendId} = request.body as {friendId : string};
             //console.log("friendUsername is")
             //console.log(friendId);
@@ -171,9 +175,9 @@ export default async function messagingRoutes(fastify: FastifyInstance){
             reply.status(501).send({error : `${err} Internal Server Error`});
         }
     });
-    fastify.post('/createConversation/:id', async (request : FastifyRequest, reply : FastifyReply) => {
+    fastify.post('/createConversation', async (request : FastifyRequest, reply : FastifyReply) => {
         try{
-            const userId = parseInt((request.params as UserIdParam['Params']).id);
+            const userId = currentUserId(request);
             const {friendUsername} = request.body as {friendUsername : string};
             const friendId = await getUserByUsername(friendUsername);
             if(!friendId){
@@ -205,6 +209,9 @@ export default async function messagingRoutes(fastify: FastifyInstance){
     fastify.post('/deleteConversation/:id', async (request : FastifyRequest, reply : FastifyReply) => {
         try{
             const convId = parseInt((request.params as UserIdParam['Params']).id);
+            if (!(await isConversationMember(convId, currentUserId(request)))) {
+                return reply.code(403).send({ error: 'Not a member of this conversation' });
+            }
             const response = await deleteConversation(convId);
             //console.log(response);
             reply.code(200).send(response);
@@ -227,6 +234,9 @@ export default async function messagingRoutes(fastify: FastifyInstance){
     fastify.get('/getMessageFromConv/:id', async (request : FastifyRequest, reply : FastifyReply) => {
         try{
             const convId = parseInt((request.params as UserIdParam['Params']).id);
+            if (!(await isConversationMember(convId, currentUserId(request)))) {
+                return reply.code(403).send({ error: 'Not a member of this conversation' });
+            }
             const messages = await getallMsgFromConv(convId);
             reply.code(200).send(messages);
         }

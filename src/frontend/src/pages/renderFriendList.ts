@@ -20,7 +20,7 @@ export async function renderFriendList(mainElement : HTMLElement){
         alert("You must be logged in to view your friend list");
         return;
     }
-    const friendList = await userApi.getFriends(userId);
+    const friendList = await userApi.getFriends();
     //console.log(friendList);
     mainElement.innerHTML = `<div id='friendList' class="FriendlistDiv">
                           <div class="rounded-lg p-6 bg-[rgba(0,0,0,0.9)]">
@@ -69,7 +69,7 @@ async function handleNewFriend(userId :string){
   const friendName = prompt("Enter the friend Username");
         if(friendName){
           try{
-            const response = await userApi.addFriend(userId, friendName);
+            const response = await userApi.addFriend(friendName);
             //console.log(response);
             const status = document.getElementById("status");
             if(status){
@@ -95,7 +95,7 @@ async function handleBlockedUsers(userId :string, mainElement: HTMLElement){
                                 </div>
                               </div>`;
     const blockedUsersDiv = document.getElementById("blockedUsers");
-    const blockedUsers = await userApi.getBlockedUsers(userId);
+    const blockedUsers = await userApi.getBlockedUsers();
     //console.log(blockedUsers);
     
     const FriendListButton = document.getElementById("FriendList");
@@ -140,7 +140,7 @@ async function handlePendingRequests(userId :string, mainElement: HTMLElement){
                                 </div>
                               </div>`;
     const pendingDiv = document.getElementById("pendingRequests");
-    const pendingRequests = await userApi.getPendingRequests(userId);
+    const pendingRequests = await userApi.getPendingRequests();
     //console.log("pendingRequest = ");
     //console.log(pendingRequests);
     if(pendingRequests.FriendList.length === 0){
@@ -222,7 +222,7 @@ function makeFriendElement(friend : any, userId : string){
 
     if (confirm) {
       const mainElement = document.getElementById("app-container");
-      const response = await userApi.removeFriend(userId, friend.id);
+      const response = await userApi.removeFriend(friend.id);
       //console.log(response);
       if(mainElement){
         router.navigate('/friendlist');}
@@ -241,7 +241,7 @@ function makeFriendElement(friend : any, userId : string){
 
     if(confirm){
       const mainElement = document.getElementById("app-container");
-      const response = await userApi.blockUser(userId, friend.id);
+      const response = await userApi.blockUser(friend.id);
       //console.log(response);
       if(mainElement){
         router.navigate('/friendlist');
@@ -292,7 +292,7 @@ function makePendingRequestElement(userId : string, pendingRequest : any, mainEl
     const rejectButton = requestElement.querySelector('[data-action="reject"]');
     if(acceptButton){
       acceptButton.addEventListener('click', async() => {
-        await userApi.acceptFriendRequest(userId, pendingRequest.id);
+        await userApi.acceptFriendRequest(pendingRequest.id);
         const status = document.getElementById("status");
         if(status){
           status.innerHTML = "Friend request accepted";
@@ -302,7 +302,7 @@ function makePendingRequestElement(userId : string, pendingRequest : any, mainEl
     }
     if(rejectButton){
       rejectButton.addEventListener('click', async() => {
-        await userApi.rejectFriendRequest(userId, pendingRequest.id);
+        await userApi.rejectFriendRequest(pendingRequest.id);
         const status = document.getElementById("status");
         if(status){
           status.innerHTML = "Friend request rejected";
@@ -336,7 +336,7 @@ async function makeBlockedUserElement(blockedUser : any, userId : string) : Prom
         try{
           //console.log(userId);
           //console.log(blockedUser.user_id);
-          await userApi.unblockUser(userId, blockedUser.user_id);
+          await userApi.unblockUser(blockedUser.user_id);
           const status = document.getElementById("status");
           if(status){
             status.innerHTML = `User Unblocked`;

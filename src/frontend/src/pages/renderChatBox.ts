@@ -76,7 +76,7 @@ export async function renderChatBox(mainElement : HTMLElement){
     }
     //console.log(userId);
     try {
-            const response = await userApi.getConvAndMsg(userId);
+            const response = await userApi.getConvAndMsg();
             //console.log(response);
             
             if (response && response.convAndMsg && response.convAndMsg.length > 0) {
@@ -241,7 +241,7 @@ function displayConversations(conversations: any[], currentUserId: string) {
             
                 if (confirm) {
                   const mainElement = document.getElementById("app-container");
-                  const response = await userApi.removeFriend(userId, otherUser.user.id.toString());
+                  const response = await userApi.removeFriend(otherUser.user.id.toString());
                   //console.log(response);
                   if(mainElement){
                     router.navigate('/chat');}
@@ -270,7 +270,7 @@ function displayConversations(conversations: any[], currentUserId: string) {
 
             if(confirm){
               const mainElement = document.getElementById("app-container");
-              const response = await userApi.blockUser(userId, otherUser.user.id);
+              const response = await userApi.blockUser(otherUser.user.id);
               if(response){
                 const status = document.getElementById("status");
                 if(status){
@@ -436,7 +436,7 @@ export async function handleNewConversation(userId : string, friendName : string
     }
     if(friendName){
       try{
-        const checkResponse = await userApi.checkIfConversationExists(userId, friendName);
+        const checkResponse = await userApi.checkIfConversationExists(friendName);
         //console.log("oui c ést moi ");
         //console.log(checkResponse);
         if(checkResponse){
@@ -464,7 +464,7 @@ export async function handleNewConversation(userId : string, friendName : string
             }
         }
         //console.log("apres oui c'est moi")
-        const response = await userApi.createConversation(userId, friendName);
+        const response = await userApi.createConversation(friendName);
         //console.log(response);
         const mainElement = document.getElementById("app-container");
         if(!mainElement){

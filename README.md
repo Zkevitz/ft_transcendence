@@ -36,7 +36,6 @@ CLIENT_ID=           # OAuth Google
 CLIENT_SECRET=       # OAuth Google
 EMAIL_USER=          # compte d'envoi des codes 2FA
 EMAIL_PASS=          # mot de passe d'application
-EMAIL_REMEMBER=
 ```
  
 **Certificat auto-signé**
@@ -57,8 +56,9 @@ npm run redev    # ou reprod : rebuild de l'image
  
 | Service  | URL                    |
 |----------|------------------------|
-| Frontend | https://localhost:3001 |
-| API      | https://localhost:3000 |
+| Application (front + `/api`) | https://localhost:3001 |
+
+Le navigateur ne parle qu'à une seule origine, donc pas de CORS : en dev, Vite proxifie `/api` (HTTP et WebSocket) et `/uploads` vers le backend ; en prod, le backend sert directement le front compilé. Pour accéder depuis une autre machine, définir `PUBLIC_URL` (ex. `https://mon-hote:3001`) dans `.env`, et déclarer `${PUBLIC_URL}/api/login/google/callback` dans la console Google.
  
 **Client terminal**
  
@@ -88,7 +88,7 @@ src/
 │       └── services/      # logique métier (users, amis, tournois, chat, e-mail)
 └── frontend/
     ├── index.html
-    ├── server.ts          # serveur statique (prod)
+    ├── vite.config.ts     # HTTPS + proxy /api en dev
     ├── cliPong.js         # client terminal
     └── src/
         ├── router.ts      # routage SPA

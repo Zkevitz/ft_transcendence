@@ -2,3 +2,9 @@ certs/
 .env
 node_modules/
 *.sqlite
+
+
+.ideas/
+
+#tailwind css 
+src/frontend/src/styles/output.css

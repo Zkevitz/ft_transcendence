@@ -108,19 +108,7 @@ class GameStateManager {
             // console.log("🕒 Starting countdown...");
             // console.log("TimerEl:", this.context.renderer['timerEl']);
             try {
-                const response = await fetch(
-                    (process.env.NODE_ENV === "production"
-                        ? "https://" : "http//" )
-                            + "localhost:3000/api/ws/pong/reset", 
-                    {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ matchId})
-                });
-                if (!response.ok) {
-                    const data = await response.json();
-                    throw new Error(data.error || "Unknown reset error");
-                }
+                await userApi.pongReset(matchId);
                 // console.log("Game reset triggered");
             } catch (error : any) {
                 // console.error("❌ Error during reset:", error.message);
@@ -252,17 +240,7 @@ function createGameHandlers(context: GameContext) {
             if (e.key !== 'p') return;
             // console.log("⌨️ key pressed for matchID: ", context.matchId);
             // console.log(`key pressed for match ${context.matchId}`);
-            fetch(
-                (process.env.NODE_ENV === "production"
-                    ? "https://" : "http://") + "localhost:3000/api/ws/pong/start",
-                {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ 
-                    player1_id: context.player1_id, 
-                    matchId: context.matchId 
-                })
-            });
+            userApi.pongStart(context.player1_id, context.matchId).catch(() => {});
         },
 
         handleKeyDown(e: KeyboardEvent) {
@@ -278,17 +256,7 @@ function createGameHandlers(context: GameContext) {
                 player_id = context.player2_id;
             }
 
-            fetch((process.env.NODE_ENV === "production"
-                    ? "https://" : "http://") + "localhost:3000/api/ws/pong/keydown",
-                    {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ 
-                    key: e.key, 
-                    player_id, 
-                    matchId: context.matchId 
-                }),
-            });
+            userApi.pongKeyDown(e.key, player_id!, context.matchId).catch(() => {});
 
             if (!e.repeat) context.toggleKey(e.key);
         },
@@ -307,18 +275,7 @@ function createGameHandlers(context: GameContext) {
                 player_id = context.player2_id;
             }
 
-            fetch(
-                (process.env.NODE_ENV === "production"
-                    ? "https://" : "http://") + "localhost:3000/api/ws/pong/keyup", 
-                {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ 
-                    key: e.key, 
-                    player_id, 
-                    matchId: context.matchId 
-                }),
-            });
+            userApi.pongKeyUp(e.key, player_id!, context.matchId).catch(() => {});
             if (!e.repeat) context.toggleKey(e.key);
         }
     };
@@ -342,9 +299,9 @@ function cleanupPreviousGame() {
 async function initializeWebSocket(context: GameContext): Promise<WebSocket> {
 	const renderer = context.renderer;
 	const stateManager = new GameStateManager(context);
-	const userId = await authService.getUserId();
+	const token = await authService.getValidAccessToken();
 	const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-	const wsUrl = `${wsProtocol}//localhost:3000/api/ws/game?userId=${userId}&matchId=${context.matchId}`;
+	const wsUrl = `${wsProtocol}//${window.location.host}/api/ws/game?token=${encodeURIComponent(token ?? '')}&matchId=${context.matchId}`;
 
 	const ws = new WebSocket(wsUrl);
 

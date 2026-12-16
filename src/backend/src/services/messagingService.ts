@@ -291,3 +291,16 @@ export async function deleteConversation(convId : number){
   })
 }
     
+
+export async function isConversationMember(convId: number, userId: number): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    db.get(
+      `SELECT 1 FROM conversations WHERE id = ? AND (user1_id = ? OR user2_id = ?)`,
+      [convId, userId, userId],
+      (err, row) => {
+        if (err) return reject(err);
+        resolve(!!row);
+      }
+    );
+  });
+}

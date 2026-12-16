@@ -3,6 +3,7 @@ import { authService } from "../API/auth.js";
 import { router } from "../router.js"
 import { renderNavBar } from "./renderNavBar.js";
 import { escapeHtml } from "../utils.js";
+import { messagingService } from "../API/mysocket.js";
 function delay(ms: number) {
     return new Promise(resolve => setTimeout(resolve, ms));
 }
@@ -120,9 +121,10 @@ export async function renderSettings(mainElement : HTMLElement){
             e.stopPropagation();
             const userId = await authService.getUserId();
             if(userId){
-                await userApi.logout(userId);
+                await userApi.logout();
             }
             //SET USER TO OFFLINE
+            messagingService.close();
             authService.setAccessToken(null);
             router.navigate("/");
             await renderNavBar();
@@ -130,7 +132,7 @@ export async function renderSettings(mainElement : HTMLElement){
     }
     const checkbox = document.getElementById("2FAcheckbox");
     if(checkbox){
-        const response = await userApi.TwoFaIsActive(userId);
+        const response = await userApi.TwoFaIsActive();
         const isActivated = response.bool;
         //console.log(`response.bool : ${response.bool}`);
         if(response.bool === false){
@@ -146,7 +148,9 @@ export async function renderSettings(mainElement : HTMLElement){
                 const buttonData = checkbox.getAttribute("data-active");
                 const booleanData = buttonData?.toLowerCase() === "true";
                 //console.log(`booleanData : ${booleanData}`);
-                const response = await userApi.changeTwoFaOption(userId, booleanData);
+                const response = await userApi.changeTwoFaOption(booleanData);
+                // the server revoked the previous tokens and issued new ones for this device
+                if (response.AccessToken) authService.setAccessToken(response.AccessToken);
                 // console.log(`response : `);
                 // console.log(response);
                 if(buttonData === "false"){
@@ -183,7 +187,7 @@ export async function renderSettings(mainElement : HTMLElement){
             if (avatarFile) {
               formData.append("profilePic", avatarFile);
               try {
-                await userApi.UploadProfilAvatar(userId, formData);
+                await userApi.UploadProfilAvatar(formData);
               } catch (err) {
                 alert(`Erreur de téléversement avatar : ${err}`);
                 return;
@@ -210,25 +214,26 @@ export async function renderSettings(mainElement : HTMLElement){
                 //console.log("Updating user info...");
                 if(Escpaeavatar){
                     //console.log(Escpaeavatar);
-                    Escpaeavatar = (process.env.ENV_NODE === "production" ? "https://" : "http://") + "localhost:3000" + Escpaeavatar;
                     //console.log(Escpaeavatar);
-                    await userApi.updateUser(userId, {avatar_url : Escpaeavatar});
+                    await userApi.updateUser({avatar_url : Escpaeavatar});
                 }
                 if(Escpaeemail){
-                    await userApi.updateUser(userId, {email : Escpaeemail});
+                    await userApi.updateUser({email : Escpaeemail});
                 }
                 if(Escpaeusername){
-                    await userApi.updateUser(userId, {username : Escpaeusername});
+                    await userApi.updateUser({username : Escpaeusername});
                 }
               }
         
               if (actualPass || password || confirmPassword) {
                 if (password && confirmPassword && actualPass) {
                   if (password === confirmPassword) {
-                    const response = await userApi.updatePassword(userId, {
+                    const response = await userApi.updatePassword({
                       actualPass: actualPass,
                       newPass: password,
                     });
+                    // the server revoked the previous tokens and issued new ones for this device
+                    if (response?.AccessToken) authService.setAccessToken(response.AccessToken);
                     if (response && status) {
                       status.textContent = "Password updated successfully";
                     }

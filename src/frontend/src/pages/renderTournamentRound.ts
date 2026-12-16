@@ -73,7 +73,7 @@ export async function renderTournamentRound(
         const currentLoggedUser = await authService.getUserId();
             if (!currentLoggedUser)
               return;
-        await userApi.deactivateTournament(currentLoggedUser);
+        await userApi.deactivateTournament();
         setNavbarStatus(`${winnerName.toUpperCase()} - THE PONG TOURNAMENT WINNER`);
 
         mainElement.innerHTML = `

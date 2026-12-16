@@ -106,11 +106,7 @@ export async function renderNavBar(): Promise<void> {
       link.title = "Profile";
 
       const avatar = document.createElement("img");
-      if (!userResponse.user.avatar_url.startsWith('http')) {
-        avatar.src = 'http://localhost:3000' + userResponse.user.avatar_url;
-      } else {
-        avatar.src = userResponse.user.avatar_url;
-      }
+      avatar.src = userResponse.user.avatar_url;
 
       if (avatar.src.includes("alien-svgrepo-com.svg")) {
         avatar.className = "nav-avatar-default";

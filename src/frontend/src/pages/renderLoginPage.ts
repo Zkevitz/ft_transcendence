@@ -6,9 +6,7 @@ import { connectWebSocket } from "../API/mysocket.js";
 import { setNavbarStatus, setNavbarError } from "../utils.js";
 import { handle2FA } from "./renderTwoFaBox.js";
 
-const googleAuthLink =  (process.env.NODE_ENV === "production" 
-  ? "https://" : "http://")
-    + window.location.hostname + ":3000/api/login/google";
+const googleAuthLink = "/api/login/google";
 
 export async function renderLoginPage(mainElement : HTMLElement){
     const logged = await authService.isValid();

@@ -345,24 +345,6 @@ export async function updateUser(userId : number, updateData : updateUserData) :
     }
   });
 }
-export async function setCliToken(username : string, cliToken : string): Promise<any>{
-  return new Promise((resolve, reject)=> {
-    try{
-      const query = `UPDATE users SET twofa = ? WHERE username = ?`;
-
-      db.run(query,  [cliToken, username], function(err){
-        if(err){
-          reject (err);
-        }
-        resolve(this.changes > 0);
-      });
-    }
-    catch (err){
-      reject (err);
-    }
-  })
-}
-
 export async function updatePassword(userId : number, actualPass : string, newPass : string) : Promise<any> {
   return new Promise((resolve, reject)=>{
     try{
@@ -551,26 +533,25 @@ export async function updateUserLastSeen(userId : number) : Promise<any> {
   })
 }
 
-export async function getCliToken(username : string): Promise<any>{
-  return new Promise((resolve, reject)=> {
-    try{
-      const query = `SELECT twofa FROM users WHERE username = ?`;
-      db.get(query, [username], function(err, row: any){
-        if(err){
-          reject(err)
-        }
-        if(row){
-          resolve(row.twofa);
-        }
-        resolve(null);
-      });
-    }
-    catch(err){
-      reject (err);
-    }
-  })
+// Session revocation: every token carries the user's token_version (claim "ver").
+// Bumping it invalidates all tokens issued before (logout, password or 2FA change).
+export function getTokenVersion(userId: number): Promise<number | null> {
+  return new Promise((resolve, reject) => {
+    db.get(`SELECT token_version FROM users WHERE id = ?`, [userId], (err, row: any) => {
+      if (err) return reject(err);
+      resolve(row ? row.token_version : null);
+    });
+  });
 }
 
+export function bumpTokenVersion(userId: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    db.run(`UPDATE users SET token_version = token_version + 1 WHERE id = ?`, [userId], (err) => {
+      if (err) return reject(err);
+      resolve();
+    });
+  });
+}
 
 export async function getMatchHistory(userId: number): Promise<any[]> {
   return new Promise((resolve, reject) => {

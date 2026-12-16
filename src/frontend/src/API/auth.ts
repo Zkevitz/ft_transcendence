@@ -69,7 +69,7 @@ export class AuthService {
                 if(!userId){
                     throw 'No user id found';
                 }
-                await userApi.logout(userId);
+                await userApi.logout();
                 this.AccessToken = null;
                 router.navigate('/login');
                 throw 'No access token found';
@@ -83,6 +83,17 @@ export class AuthService {
             this.AccessToken = null;
             throw 'No access token found';
         }
+    }
+    // Access token guaranteed fresh enough to open a WebSocket (refreshed if expired)
+    async getValidAccessToken(): Promise<string | null> {
+        if (!(await this.isValid())) {
+            try {
+                await this.refreshToken();
+            } catch {
+                return null;
+            }
+        }
+        return this.AccessToken;
     }
     async isExpired(): Promise<boolean> {
         if (!this.AccessToken) {

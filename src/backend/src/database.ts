@@ -15,15 +15,26 @@ if (!fs.existsSync(dbDir)) {
     // {recursive: true} create parent directories if they don't exist
 }
 
+let resolveReady: () => void;
+let rejectReady: (err: unknown) => void;
+// Resolves once the schema exists: await it before serving requests (see server.ts).
+export const dbReady = new Promise<void>((resolve, reject) => {
+    resolveReady = resolve;
+    rejectReady = reject;
+});
+
 export const db = new sqlite3.Database(db_path, (err : unknown) => {
     if (err) {
         console.error('Error connecting to the database:', err);
+        rejectReady(err);
         return;
     }
     initDB();
 });
 
 function initDB(): void {
+    // serialize() runs the statements one after the other, in this order
+    db.serialize(() => {
     try{
     db.run('PRAGMA foreign_keys = ON');
 
@@ -133,11 +144,31 @@ function initDB(): void {
         FOREIGN KEY (winner_id) REFERENCES users(id)
       );`);
     
-    console.log('Database initialized');
+    // Session version used to revoke tokens (see src/auth.ts). Fails harmlessly once the column exists.
+    db.run(`ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0`, () => {});
+    // CLI tokens used to be stored in "twofa" and leaked through GET /users/:id: they are no longer stored.
+    db.run(`UPDATE users SET twofa = 0 WHERE auth_provider = 'cli'`);
+
+    // Avatars used to be stored as absolute URLs on the old API origin (http(s)://localhost:3000/uploads/...).
+    // The API now shares the page's origin, so keep only the path.
+    db.run(`UPDATE users
+            SET avatar_url = substr(avatar_url, instr(avatar_url, '/uploads/'))
+            WHERE avatar_url LIKE 'http%://localhost:3000/uploads/%'`,
+        (err) => {
+            // serialized: this is the last statement, so the whole schema is ready
+            if (err) {
+                console.error('Error initializing the database:', err);
+                return rejectReady(err);
+            }
+            console.log('Database initialized');
+            resolveReady();
+        });
     }
     catch(err){
         console.error('Error initializing the database:', err);
+        rejectReady(err);
     }
+    });
 }
 
 export function addColumnToTable(tableName: string, columnDefinition: string): Promise<void> {

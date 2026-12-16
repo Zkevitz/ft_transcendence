@@ -17,14 +17,11 @@ import { createUser,
         updateUserLastSeen,
         VerifyUserOnlineStatus,
         VerifyUserOfflineStatus,
-        setCliToken,
-        getCliToken,
         getUsernameById,
         getMatchHistory,
         createChatBot} from "../services/userService.js"
 
 import { sendEmail, generateRandomCode, storeRandomCode, getStoredCode } from "../services/EmailService.js";
-import { access } from "node:fs";
 import { getFriends,
          getPendingRequest,
          searchUser,
@@ -60,6 +57,9 @@ import { getAllUsersWithStats,
             getPendingMatchIdForUser} from "../services/TournamentService.js";
 
 import { OAuth2Namespace } from '@fastify/oauth2';
+import { currentUserId, issueSession, signAccessToken, verifyToken, revokeSessions, clearRefreshCookie, REFRESH_COOKIE } from "../auth.js";
+import { PUBLIC_URL } from "../config.js";
+import * as repl from "node:repl";
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -90,29 +90,7 @@ const isTournamentLaunched = new Map<string, boolean>();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-export async function authenticateToken(request : FastifyRequest<any>, reply : FastifyReply){
-    const authHeader = request.headers['authorization'];
-    const authToken = authHeader && authHeader.split(' ')[1];
-    //console.log(`verification authtoken :`)
-    //console.log(authToken);
-    if(!authHeader || !authToken){
-        return reply.code(401).send({error: 'No authorization header found'});
-    }
-    try{
-        const decoded = request.server.jwt.verify(authToken);
-        //console.log("decoded : ");
-        //console.log(decoded);
-        request.user = decoded;
-    }
-    catch(err){
-        //console.log("err : ");
-        //console.log(err);
-        return reply.code(401).send({error: 'Invalid token'});
-    }
-}
-
 export default function userRoutes(fastify: FastifyInstance){
- 
     fastify.post('/register', async (request : FastifyRequest, reply : FastifyReply) => {
         try{
         const {username, password, email, avatar_url} = request.body as RegisterRequest['body'];
@@ -128,15 +106,7 @@ export default function userRoutes(fastify: FastifyInstance){
         const updateOnlineStatus = await VerifyUserOnlineStatus(userId);
         const User = await getUserById(userId);
         //console.log('register user : ' , User)
-        const RefreshToken = fastify.jwt.sign({id : userId}, {expiresIn: '30d'})
-        const AccessToken = fastify.jwt.sign({id : userId}, {expiresIn: '15m'})
-        reply.setCookie('Refresh_jwt', RefreshToken,{
-            httpOnly: true,
-            secure: false,
-            sameSite: 'strict',
-            maxAge : 2592000000, // ? 30days in millisecond not sure 
-            path: '/'
-        });
+        const AccessToken = await issueSession(fastify, reply, userId);
         reply.code(201).send({User, AccessToken})
         }
         catch (err: any){
@@ -175,15 +145,7 @@ export default function userRoutes(fastify: FastifyInstance){
             }
             else{
                 const updateOnlineStatus = await VerifyUserOnlineStatus(User.id);
-                const RefreshToken = fastify.jwt.sign({id: User.id}, {expiresIn: '30d'})
-                AccessToken = fastify.jwt.sign({id: User.id}, {expiresIn: '15m'})
-                reply.setCookie('Refresh_jwt', RefreshToken, {
-                    httpOnly: true,
-                    secure: false,
-                    sameSite: 'strict',
-                    maxAge: 2592000000,
-                    path: '/'
-                });
+                AccessToken = await issueSession(fastify, reply, User.id);
             }
             reply.code(201).send({User, AccessToken})
         }
@@ -215,15 +177,7 @@ export default function userRoutes(fastify: FastifyInstance){
             }
             else{
                 const updateOnlineStatus = await VerifyUserOnlineStatus(User.id);
-                const RefreshToken = fastify.jwt.sign({id: User.id}, {expiresIn: '30d'})
-                AccessToken = fastify.jwt.sign({id: User.id}, {expiresIn: '15m'})
-                reply.setCookie('Refresh_jwt', RefreshToken, {
-                    httpOnly: true,
-                    secure: false,
-                    sameSite: 'strict',
-                    maxAge: 2592000000,
-                    path: '/'
-                });
+                AccessToken = await issueSession(fastify, reply, User.id);
             }
             reply.code(201).send({User, AccessToken})
         }
@@ -249,15 +203,7 @@ export default function userRoutes(fastify: FastifyInstance){
             // console.log(UserCode);
             // console.log(UserId);
             if(checkCode === UserCode){
-                const RefreshToken = fastify.jwt.sign({id : UserId}, {expiresIn: '30d'})
-                const AccessToken = fastify.jwt.sign({id : UserId}, {expiresIn: '15m'})
-                reply.setCookie('Refresh_jwt', RefreshToken,{
-                httpOnly: true,
-                secure: false,
-                sameSite: 'strict',
-                maxAge : 2592000000, // ? 30days in millisecond not sure 
-                path: '/'
-                });
+                const AccessToken = await issueSession(fastify, reply, UserId);
                 const updateOnlineStatus = await VerifyUserOnlineStatus(UserId);
                 //console.log(`update online status ${updateOnlineStatus}`);
                 return (reply.code(201).send({AccessToken}));
@@ -274,16 +220,17 @@ export default function userRoutes(fastify: FastifyInstance){
         try{
             //maybe other verifications is needed here
             //blacklist token ?
-            const RefreshToken = request.cookies.Refresh_jwt;
+            const RefreshToken = request.cookies[REFRESH_COOKIE];
             if(!RefreshToken){
                 return reply.code(204).send({error: 'No refresh token found'});
             }
             
-            const userId = (fastify.jwt.verify(RefreshToken) as {id : number}).id;
-            if(!userId){
-                return reply.code(401).send({error: 'Error validity of refresh token'});
+            const payload = await verifyToken(fastify, RefreshToken, 'refresh');
+            if(!payload){
+                clearRefreshCookie(reply);
+                return reply.code(401).send({error: 'Invalid or revoked refresh token'});
             }
-            const AccessToken = fastify.jwt.sign({id : userId}, {expiresIn: '15m'})
+            const AccessToken = await signAccessToken(fastify, payload.id);
             //console.log(AccessToken);
             reply.code(200).send({AccessToken})
         }
@@ -292,73 +239,43 @@ export default function userRoutes(fastify: FastifyInstance){
         }    
     });
 
+    // CLI "login": returns a fresh access token for a CLI account (created on first use).
+    // The token is never stored: it used to sit in users.twofa and leaked through GET /users/:id.
     fastify.post('/CliToken', async (request: FastifyRequest, reply: FastifyReply) => {
         try {
             const {username}  = request.body as { username: string};
-            //console.log(username);
-
+            if (!username) {
+                return reply.code(400).send({ error: 'Please provide a username' });
+            }
             const user = await getUserByUsername(username);
-            if(user){
-                const retrievToken = await getCliToken(username);
-                if(retrievToken){
-                    try{
-                        const verifuserId = (fastify.jwt.verify(retrievToken) as { id : number}).id;
-                        reply.code(201).send({accesstoken : retrievToken, userId : user.id})
-                    }
-                    catch(err){
-                        const newAccesToken = fastify.jwt.sign({id: user.id}, { expiresIn : '50m'});
-                        const response = await setCliToken(username, newAccesToken);
-                        reply.code(201).send({accesstoken : newAccesToken, userId : user.id});
-                    }
-                }
-                return reply.code(409).send({ error: 'Username already exists. Please use a different one or resume the session.' });
+            if (user && user.auth_provider !== 'cli') {
+                // never hand out a token for a web account
+                return reply.code(409).send({ error: 'Username already used by a web account. Please choose another one.' });
             }
-            const userId = await createUser({
-            username : username,
-            email: username,
-            password: "test",
-            auth_provider: "cli"
+            const userId = user ? user.id : await createUser({
+                username : username,
+                email: username,
+                password: "test",
+                auth_provider: "cli"
             });
-
-            if (!userId) {
-                console.error("User creation failed — userId is null or undefined");
-                return reply.code(500).send({ error: 'Failed to create user' });
-            }
-
-            const AccessToken = fastify.jwt.sign({ id: userId }, { expiresIn: '50m' });
-
-            if (!AccessToken) {
-            console.error("JWT generation failed");
-            return reply.code(500).send({ error: 'Failed to generate token' });
-            }
-            const response = await setCliToken(username, AccessToken);
-            //console.log(response);
-            //console.log("!!TOKEN REFRESH!! -->", AccessToken);
-            reply.code(215).send({ accesstoken : AccessToken, userId });
-
+            const accesstoken = await signAccessToken(fastify, userId, '50m');
+            reply.code(user ? 200 : 201).send({ accesstoken, userId });
         } catch (err) {
-            //console.error("ERROR in /CliToken:", err);
-            reply.code(500).send({
-            error: 'Erreur lors de la recuperation du refresh de l\'accesstoken'
-            });
+            request.log.error(err);
+            reply.code(500).send({ error: 'Erreur lors de la creation du token CLI' });
         }
     });
 
 
-    fastify.post('/logout/:id', async (request : FastifyRequest, reply : FastifyReply) =>{
+    fastify.post('/logout', async (request : FastifyRequest, reply : FastifyReply) =>{
         try{
-            const userId = parseInt((request.params as UserIdParam['Params']).id);
+            const userId = currentUserId(request);
             //console.log(userId);
             const updateOnlineStatus = await VerifyUserOfflineStatus(userId);
             const updateUserLastSee = await updateUserLastSeen(userId);
             broadcast_message(userId.toString(), "User logged out successfully", "close_connection");
-            //console.log(updateOnlineStatus);
-            reply.clearCookie('Refresh_jwt', {
-                path: '/',
-                httpOnly: true,
-                secure: false,
-                sameSite: 'strict'   
-            });
+            await revokeSessions(userId); // old access/refresh tokens stop working, sockets are closed
+            clearRefreshCookie(reply);
             reply.code(200).send({message: 'User logged out successfully'});
         }
         catch(err){
@@ -366,14 +283,18 @@ export default function userRoutes(fastify: FastifyInstance){
         }
     });
 
-    fastify.get('/users/:id', { onRequest: [authenticateToken] }, async (request : FastifyRequest, reply : FastifyReply) =>{
+    fastify.get('/users/:id', async (request : FastifyRequest, reply : FastifyReply) =>{
         try{
             //console.log('Params:', request.params);
             const userId =  parseInt((request.params as UserIdParam['Params']).id);
             //console.log(`ID extrait: ${userId}`);
-            const user = await getUserById(userId);
-            //console.log(user);
-            reply.code(200).send({user})
+            const fullUser = await getUserById(userId);
+            if (!fullUser) {
+                return reply.code(404).send({ error: 'User not found' });
+            }
+            // public fields only: never email, 2FA data or any secret
+            const { id, username, avatar_url, isOnline, lastSeen, created_at } = fullUser;
+            reply.code(200).send({ user: { id, username, avatar_url, isOnline, lastSeen, created_at } })
         }
         catch(err){
             //console.log('Erreur dans /users/:id:', err);
@@ -381,7 +302,7 @@ export default function userRoutes(fastify: FastifyInstance){
         }    
     });
 
-    fastify.get('/user/:userId/username', { onRequest: [authenticateToken] }, async (request : FastifyRequest, reply : FastifyReply) => {
+    fastify.get('/user/:userId/username', async (request : FastifyRequest, reply : FastifyReply) => {
         try {
             const { userId } = request.params as { userId : number };
             if (isNaN(userId)) {
@@ -402,7 +323,7 @@ export default function userRoutes(fastify: FastifyInstance){
     });
 
     
-    fastify.get('/users/:id/stats', { onRequest: [authenticateToken] }, async (request: FastifyRequest, reply: FastifyReply) => {
+    fastify.get('/users/:id/stats', async (request: FastifyRequest, reply: FastifyReply) => {
         try {
           const userId = parseInt((request.params as UserIdParam['Params']).id);
           
@@ -413,9 +334,9 @@ export default function userRoutes(fastify: FastifyInstance){
           reply.code(500).send({ error: 'Erreur lors de la récupération des statistiques' });
         }
     });
-    fastify.post('/updateUser/:id', {onRequest: [authenticateToken]}, async (request : FastifyRequest, reply : FastifyReply) => {
+    fastify.post('/updateUser', async (request : FastifyRequest, reply : FastifyReply) => {
         try{
-            const userId = parseInt((request.params as UserIdParam['Params']).id);
+            const userId = currentUserId(request);
             const {username, email, avatar_url} = request.body as RegisterRequest['body'];
             const rtn = await updateUser(userId, {username, email, avatar_url})
             //console.log(rtn);
@@ -429,23 +350,25 @@ export default function userRoutes(fastify: FastifyInstance){
             reply.code(500).send({error : `${err} Erreur lors de la mise a jour de l\'utilisateur`})
         }
     });
-    fastify.post('/updatePassword/:id', {onRequest: [authenticateToken]}, async (request: FastifyRequest, reply: FastifyReply)=> {
+    fastify.post('/updatePassword', async (request: FastifyRequest, reply: FastifyReply)=> {
         try{
-            const userId = parseInt((request.params as UserIdParam['Params']).id);
+            const userId = currentUserId(request);
             const {actualPass, newPass} = request.body as updatePassData;
             const rtn = await updatePassword(userId, actualPass, newPass);
             if(!rtn){
                 return (reply.code(501).send({error: "Erreur de MPD"}));
             }
-            reply.code(200).send(rtn);
+            await revokeSessions(userId);
+            const AccessToken = await issueSession(fastify, reply, userId); // keep the current device logged in
+            reply.code(200).send({ success: true, AccessToken });
         }
         catch (err){
             reply.code(500).send("erreur mots de passe");
         }
     });
-    fastify.get('/TwoFaIsActive/:id', {onRequest: [authenticateToken]}, async (request: FastifyRequest, reply: FastifyReply)=>{
+    fastify.get('/TwoFaIsActive', async (request: FastifyRequest, reply: FastifyReply)=>{
         try{
-            const userId = parseInt((request.params as UserIdParam['Params']).id);
+            const userId = currentUserId(request);
             const Verif = await get2FaOption(userId);
             //console.log(Verif);
             if(Verif === 0){
@@ -458,22 +381,24 @@ export default function userRoutes(fastify: FastifyInstance){
             reply.code(500).send({error: "erreur 500 inconnu"});
         }
     });
-    fastify.post('/changeTwoFaOption/:id', {onRequest: [authenticateToken]}, async(request: FastifyRequest, reply: FastifyReply)=>{
+    fastify.post('/changeTwoFaOption', async(request: FastifyRequest, reply: FastifyReply)=>{
         try{
-            const userId = parseInt((request.params as UserIdParam['Params']).id);
+            const userId = currentUserId(request);
             const {isActivated} = request.body as {isActivated :boolean};
             //console.log(isActivated);
             const Verif = await change2FaOption(userId, isActivated);
-            //console.log(Verif);
-            reply.code(200).send({bool : true})
+            // changing 2FA ends the other sessions; this device gets new tokens
+            await revokeSessions(userId);
+            const AccessToken = await issueSession(fastify, reply, userId);
+            reply.code(200).send({bool : true, AccessToken})
         }
         catch(err){
             reply.code(500).send({error: "erreur 500 inconnu"});
         }
     });
-    fastify.get('/friends/:id', {onRequest: [authenticateToken]}, async (request: FastifyRequest, reply: FastifyReply)=>{
+    fastify.get('/friends', async (request: FastifyRequest, reply: FastifyReply)=>{
         try{
-            const userId = parseInt((request.params as UserIdParam['Params']).id);
+            const userId = currentUserId(request);
             const FriendList = await getFriends(userId);
             reply.code(200).send({FriendList});
         }
@@ -481,10 +406,10 @@ export default function userRoutes(fastify: FastifyInstance){
             reply.code(500).send({error: "erreur 500 inconnu"});
         }
     });
-    fastify.post('/AddFriend/:id', {onRequest: [authenticateToken]}, async (request: FastifyRequest, reply: FastifyReply)=>{
+    fastify.post('/AddFriend', async (request: FastifyRequest, reply: FastifyReply)=>{
         try{
             //console.log("/AddFriend/:id")
-            const userId = parseInt((request.params as UserIdParam['Params']).id);
+            const userId = currentUserId(request);
             const {friendName} = request.body as {friendName : string};
             const friendUser = await getUserByUsername(friendName);
             if(!friendUser){
@@ -523,9 +448,9 @@ export default function userRoutes(fastify: FastifyInstance){
             });
         }
     });
-    fastify.get('/PendingRequests/:id', {onRequest: [authenticateToken]}, async (request: FastifyRequest, reply: FastifyReply)=>{
+    fastify.get('/PendingRequests', async (request: FastifyRequest, reply: FastifyReply)=>{
         try{
-            const userId = parseInt((request.params as UserIdParam['Params']).id);
+            const userId = currentUserId(request);
             const FriendList = await getPendingRequest(userId);
             reply.code(200).send({FriendList});
         }
@@ -533,9 +458,9 @@ export default function userRoutes(fastify: FastifyInstance){
             reply.code(500).send({error: "erreur 500 inconnu"});
         }
     });
-    fastify.post('/acceptFriendRequest/:id', {onRequest: [authenticateToken]}, async (request: FastifyRequest, reply: FastifyReply)=>{
+    fastify.post('/acceptFriendRequest', async (request: FastifyRequest, reply: FastifyReply)=>{
         try{
-            const userId = parseInt((request.params as UserIdParam['Params']).id);
+            const userId = currentUserId(request);
             const {friendId} = request.body as {friendId : string};
             const response = await acceptFriendRequest(parseInt(friendId), userId);
             reply.code(200).send({response});
@@ -544,9 +469,9 @@ export default function userRoutes(fastify: FastifyInstance){
             reply.code(500).send({error: `erreur ${err} 5050 inconnu`});
         }
     });
-    fastify.post('/rejectFriendRequest/:id', {onRequest: [authenticateToken]}, async(request: FastifyRequest, reply: FastifyReply)=>{
+    fastify.post('/rejectFriendRequest', async(request: FastifyRequest, reply: FastifyReply)=>{
         try{
-            const userId = parseInt((request.params as UserIdParam['Params']).id);
+            const userId = currentUserId(request);
             const {friendId} = request.body as {friendId : string};
             const response = await rejectFriendRequest(parseInt(friendId), userId);
             reply.code(200).send({response});
@@ -555,9 +480,9 @@ export default function userRoutes(fastify: FastifyInstance){
             reply.code(500).send({error: `erreur ${err} 5051 inconnu`});
         }
     });
-    fastify.post('/removeFriend/:id', {onRequest: [authenticateToken]}, async(request: FastifyRequest, reply: FastifyReply)=>{
+    fastify.post('/removeFriend', async(request: FastifyRequest, reply: FastifyReply)=>{
         try{
-            const userId = parseInt((request.params as UserIdParam['Params']).id);
+            const userId = currentUserId(request);
             const {friendId} = request.body as {friendId : string};
             const response = await removeFriend(parseInt(friendId), userId);
             reply.code(200).send({response});
@@ -568,7 +493,7 @@ export default function userRoutes(fastify: FastifyInstance){
     });
 
     // jst: routes for the tournament
-    fastify.get('/users-with-stats',{ onRequest: [authenticateToken] }, async (request: FastifyRequest, reply: FastifyReply) => {
+    fastify.get('/users-with-stats',async (request: FastifyRequest, reply: FastifyReply) => {
         try {
             // const {auth_provider} = request.params as { auth_provider: string};
             // console.log("auth for user stats:", typeof auth_provider);
@@ -583,7 +508,7 @@ export default function userRoutes(fastify: FastifyInstance){
     
     const validTypes = ['cli', 'ai', 'regular'] as const;
     type TournamentType = typeof validTypes[number];
-    fastify.get('/tournament/current/:type', { onRequest: [authenticateToken] }, async (request: FastifyRequest, reply: FastifyReply) => {
+    fastify.get('/tournament/current/:type', async (request: FastifyRequest, reply: FastifyReply) => {
         try {
             const {type} = request.params as { type: string };
              if (!validTypes.includes(type as TournamentType)) {
@@ -597,7 +522,7 @@ export default function userRoutes(fastify: FastifyInstance){
         }
     });
 
-    fastify.get('/tournament/new/:type', { onRequest: [authenticateToken] }, async (request: FastifyRequest, reply: FastifyReply) => {
+    fastify.get('/tournament/new/:type', async (request: FastifyRequest, reply: FastifyReply) => {
         try {
             const {type} = request.params as { type: string };
              if (!validTypes.includes(type as TournamentType)) {
@@ -611,7 +536,7 @@ export default function userRoutes(fastify: FastifyInstance){
         }
     });
 
-    fastify.get('/tournament/:type/:status', { onRequest: [authenticateToken] }, async (request: FastifyRequest, reply: FastifyReply) => {
+    fastify.get('/tournament/:type/:status', async (request: FastifyRequest, reply: FastifyReply) => {
         try {
             const {type, status} = request.params as { type: string, status: string };
              if (!validTypes.includes(type as TournamentType)) {
@@ -627,7 +552,7 @@ export default function userRoutes(fastify: FastifyInstance){
         }
     });
 
-    fastify.post('/tournament/updateStatus', { onRequest: [authenticateToken] }, async (request: FastifyRequest, reply: FastifyReply) => {
+    fastify.post('/tournament/updateStatus', async (request: FastifyRequest, reply: FastifyReply) => {
         const { tournament_id, status } = request.body as { tournament_id : number, status: string};
         try {
             const success = await updateTournamentStatus(tournament_id, status);
@@ -639,7 +564,7 @@ export default function userRoutes(fastify: FastifyInstance){
         }
     });
 
-    fastify.get('/tournament/pendingRound/:id', { onRequest: [authenticateToken] }, async (request: FastifyRequest, reply: FastifyReply) => {
+    fastify.get('/tournament/pendingRound/:id', async (request: FastifyRequest, reply: FastifyReply) => {
         const { id } = request.params as { id: string };
         try {
             const roundNumber = await getPendingRoundForTournament(parseInt(id));
@@ -650,7 +575,7 @@ export default function userRoutes(fastify: FastifyInstance){
         }
     });
     
-    fastify.get('/tournament/:tournamentId/latest-completed-round', { onRequest: [authenticateToken] }, async (request, reply) => {
+    fastify.get('/tournament/:tournamentId/latest-completed-round', async (request, reply) => {
         
         try {
             const { tournamentId } = request.params as { tournamentId: number };
@@ -662,7 +587,7 @@ export default function userRoutes(fastify: FastifyInstance){
         }
         });
 
-    fastify.post('/tournament/addPlayer', { onRequest: [authenticateToken] }, async (request: FastifyRequest, reply: FastifyReply) => {
+    fastify.post('/tournament/addPlayer', async (request: FastifyRequest, reply: FastifyReply) => {
         try {
             const {player_id, username, tournament_id} = request.body as { player_id : number, username: string, tournament_id: number };
             //console.log(`add player: ${player_id} ${username} ${tournament_id}`);
@@ -680,8 +605,7 @@ export default function userRoutes(fastify: FastifyInstance){
     });
     fastify.post('/tournament/isactive', async (request: FastifyRequest, reply: FastifyReply) =>{
         try {
-            const { userId } = request.body as { userId: string };
-            // console.log("typeof userId:", typeof userId, "| value:", userId);
+            const userId = currentUserId(request);
             // console.log(`📌userId of tournament activator: ${userId} `);
             if (isTournamentLaunched.size  === 0){
                 isTournamentLaunched.set(userId.toString(), true);
@@ -699,7 +623,7 @@ export default function userRoutes(fastify: FastifyInstance){
     });
     fastify.post('/tournament/deactivate', async (request: FastifyRequest, reply: FastifyReply) =>{
         try {
-            const userId = request.body as { userId: string };
+            const userId = currentUserId(request);
             if (isTournamentLaunched.has(userId.toString())) {
                 isTournamentLaunched.delete(userId.toString());
         
@@ -716,7 +640,7 @@ export default function userRoutes(fastify: FastifyInstance){
         }
     });
 
-    fastify.get('/tournament/players/:id', { onRequest: [authenticateToken] }, async (request: FastifyRequest, reply: FastifyReply) => {
+    fastify.get('/tournament/players/:id', async (request: FastifyRequest, reply: FastifyReply) => {
         const { id } = request.params as { id: string };
         try {
             const tournamentPlayersList = await getTournamentPlayers(parseInt(id));
@@ -726,7 +650,7 @@ export default function userRoutes(fastify: FastifyInstance){
         }
     });
 
-    fastify.post('/tournament/addMatch', { onRequest: [authenticateToken] }, async (request: FastifyRequest, reply: FastifyReply) => {
+    fastify.post('/tournament/addMatch', async (request: FastifyRequest, reply: FastifyReply) => {
         try {
             const { tournament_id, round, player1_id, player2_id, waiter_id } = request.body as { 
                     tournament_id: number, 
@@ -741,7 +665,7 @@ export default function userRoutes(fastify: FastifyInstance){
         }
     });
 
-    fastify.post('/tournament/deletePlayer', { onRequest: [authenticateToken] }, async(request: FastifyRequest, reply: FastifyReply) => {
+    fastify.post('/tournament/deletePlayer', async(request: FastifyRequest, reply: FastifyReply) => {
         try {
             const { alias } = request.body as {alias : string};
             const response = await deleteTournamentPlayer(alias);
@@ -752,7 +676,7 @@ export default function userRoutes(fastify: FastifyInstance){
         }
     });
 
-    fastify.get('/tournament/:id/matches/:roundNumber', { onRequest: [authenticateToken] }, async (request: FastifyRequest, reply: FastifyReply) => {
+    fastify.get('/tournament/:id/matches/:roundNumber', async (request: FastifyRequest, reply: FastifyReply) => {
         try {
             const { id, roundNumber } = request.params as { id: number, roundNumber: number };
             //console.log(`TOURNAMENT to update: ${id} ---- ROUND ${roundNumber}`);
@@ -775,7 +699,7 @@ export default function userRoutes(fastify: FastifyInstance){
     //     }
     // });
 
-    fastify.post('/tournament/match/addResult', { onRequest: [authenticateToken] }, async (request: FastifyRequest, reply: FastifyReply) => {
+    fastify.post('/tournament/match/addResult', async (request: FastifyRequest, reply: FastifyReply) => {
         try {
             const { match_id, player1_score, player2_score, winner_id } = request.body as {
                 match_id: number, 
@@ -793,7 +717,7 @@ export default function userRoutes(fastify: FastifyInstance){
     });
 
     // to debug issue updating match results
-    fastify.get('/debug/match/:id', { onRequest: [authenticateToken] }, async (request, reply) => {
+    fastify.get('/debug/match/:id', async (request, reply) => {
         const { id } = request.params as { id: string };
         try {
             const match = await getMatchById(parseInt(id));
@@ -805,7 +729,7 @@ export default function userRoutes(fastify: FastifyInstance){
         }
     });
 
-    fastify.post('/tournament/addWinner', { onRequest: [authenticateToken] }, async(request: FastifyRequest, reply: FastifyReply) => {
+    fastify.post('/tournament/addWinner', async(request: FastifyRequest, reply: FastifyReply) => {
         try {
             const {tournamentId, winner_id} = request.body as {tournamentId: number, winner_id: number};
             const success = await addTournamentWinner(tournamentId, winner_id);
@@ -815,7 +739,7 @@ export default function userRoutes(fastify: FastifyInstance){
         }
     });
 
-    fastify.get('/tournament/:tournamentId/matchWinners/:roundNumber', { onRequest: [authenticateToken] }, async (request: FastifyRequest, reply: FastifyReply) => {
+    fastify.get('/tournament/:tournamentId/matchWinners/:roundNumber', async (request: FastifyRequest, reply: FastifyReply) => {
         const { tournamentId, roundNumber } = request.params as { tournamentId: number, roundNumber: number };
         try {
             const winners = await getMatchWinnersByRound(tournamentId, roundNumber);
@@ -827,7 +751,7 @@ export default function userRoutes(fastify: FastifyInstance){
         }
     });
 
-    fastify.post('/tournament/updatePlayerStats', { onRequest: [authenticateToken] }, async (request: FastifyRequest, reply: FastifyReply) => {
+    fastify.post('/tournament/updatePlayerStats', async (request: FastifyRequest, reply: FastifyReply) => {
         const { tournamentId } = request.body as { tournamentId: number };
         try {
             await updatePlayerStatsAfterTournament(tournamentId);
@@ -837,7 +761,7 @@ export default function userRoutes(fastify: FastifyInstance){
         }
     });
 
-    fastify.get('/match/:matchId', { onRequest: [authenticateToken] }, async (request: FastifyRequest, reply: FastifyReply) => {
+    fastify.get('/match/:matchId', async (request: FastifyRequest, reply: FastifyReply) => {
         const { matchId } = request.params as { matchId: number};
         try {
             const matchInfo =  await getMatchInfoByMatchId(matchId);
@@ -848,7 +772,7 @@ export default function userRoutes(fastify: FastifyInstance){
     
     });
 
-    fastify.get('/:tournamentId/pending-match/:userId', { onRequest: [authenticateToken] }, async (request: FastifyRequest, reply: FastifyReply) => {
+    fastify.get('/:tournamentId/pending-match/:userId', async (request: FastifyRequest, reply: FastifyReply) => {
         const { userId, tournamentId } = request.params as {userId: number, tournamentId: number};
         try {
             const match_id =  await getPendingMatchIdForUser(userId, tournamentId);
@@ -860,7 +784,7 @@ export default function userRoutes(fastify: FastifyInstance){
     });
 
     // Get all played matches for a tournament
-    fastify.get('/tournament/:tournamentId/played-matches', { onRequest: [authenticateToken] }, async (request: FastifyRequest, reply: FastifyReply) => {
+    fastify.get('/tournament/:tournamentId/played-matches', async (request: FastifyRequest, reply: FastifyReply) => {
         try {
             const { tournamentId } = request.params as { tournamentId: number};
             const matches = await getAllPlayedMatches(tournamentId);
@@ -870,9 +794,9 @@ export default function userRoutes(fastify: FastifyInstance){
         }
     });
 
-    fastify.post('/blockUser/:id', {onRequest: [authenticateToken]}, async(request: FastifyRequest, reply: FastifyReply)=>{
+    fastify.post('/blockUser', async(request: FastifyRequest, reply: FastifyReply)=>{
         try{
-            const userId = parseInt((request.params as UserIdParam['Params']).id);
+            const userId = currentUserId(request);
             const {friendId} = request.body as {friendId : string};
             const response = await blockUser(parseInt(friendId), userId);
             reply.code(200).send({response});
@@ -881,9 +805,9 @@ export default function userRoutes(fastify: FastifyInstance){
             reply.code(500).send({error: `erreur ${err} 5058 inconnu`});
         }
     }),
-    fastify.post('/unblockUser/:id', {onRequest: [authenticateToken]}, async(request: FastifyRequest, reply: FastifyReply)=>{
+    fastify.post('/unblockUser', async(request: FastifyRequest, reply: FastifyReply)=>{
         try{
-            const userId = parseInt((request.params as UserIdParam['Params']).id);
+            const userId = currentUserId(request);
             const {friendId} = request.body as {friendId : string};
             const response = await unblockUser(parseInt(friendId), userId);
             reply.code(200).send({response});
@@ -892,9 +816,9 @@ export default function userRoutes(fastify: FastifyInstance){
             reply.code(500).send({error: `erreur ${err} 5059 inconnu`});
         }
     }),
-    fastify.get('/getBlockedUsers/:id', {onRequest: [authenticateToken]}, async(request: FastifyRequest, reply: FastifyReply)=>{
+    fastify.get('/getBlockedUsers', async(request: FastifyRequest, reply: FastifyReply)=>{
         try{
-            const userId = parseInt((request.params as UserIdParam['Params']).id);
+            const userId = currentUserId(request);
             const response = await getBlockedUser(userId);
             //console.log(response);
             reply.code(200).send({response});
@@ -903,9 +827,9 @@ export default function userRoutes(fastify: FastifyInstance){
             reply.code(500).send({error: `erreur ${err} 5059 inconnu`});
         }
     }),
-    fastify.post('/updateUserLastSeen/:id', {onRequest : [authenticateToken]}, async(request : FastifyRequest, reply : FastifyReply)=>{
+    fastify.post('/updateUserLastSeen', async(request : FastifyRequest, reply : FastifyReply)=>{
         try{
-            const userId = parseInt((request.params as UserIdParam['Params']).id);
+            const userId = currentUserId(request);
             const response = await updateUserLastSeen(userId);
             //console.log(response);
             reply.code(200).send({response});
@@ -914,9 +838,9 @@ export default function userRoutes(fastify: FastifyInstance){
             reply.code(500).send({error: `erreur ${err} 5600 inconnu`});
         }
     }),
-    fastify.post('/updateUserOnlineStatus/:id', {onRequest : [authenticateToken]}, async(request : FastifyRequest, reply : FastifyReply)=>{
+    fastify.post('/updateUserOnlineStatus', async(request : FastifyRequest, reply : FastifyReply)=>{
         try{
-            const userId = parseInt((request.params as UserIdParam['Params']).id);
+            const userId = currentUserId(request);
             const response = await updateUserOnlineStatus(userId);
             //console.log(response);
             reply.code(200).send({response});
@@ -925,9 +849,9 @@ export default function userRoutes(fastify: FastifyInstance){
             reply.code(500).send({error: `erreur ${err} 5600 inconnu`});
         }
     }),
-    fastify.post('/VerifyUserOnlineStatus/:id', {onRequest : [authenticateToken]}, async(request : FastifyRequest, reply : FastifyReply)=>{
+    fastify.post('/VerifyUserOnlineStatus', async(request : FastifyRequest, reply : FastifyReply)=>{
         try{
-            const userId = parseInt((request.params as UserIdParam['Params']).id);
+            const userId = currentUserId(request);
             const response = await VerifyUserOnlineStatus(userId);
             //console.log(response);
             reply.code(200).send({response});
@@ -936,9 +860,9 @@ export default function userRoutes(fastify: FastifyInstance){
             reply.code(500).send({error: `erreur ${err} 5600 inconnu`});
         }
     }),
-    fastify.post('/UploadProfilAvatar/:id', { onRequest : [authenticateToken]}, async(request : FastifyRequest, reply : FastifyReply)=> {
+    fastify.post('/UploadProfilAvatar', async(request : FastifyRequest, reply : FastifyReply)=> {
         try{
-            const userId = parseInt((request.params as UserIdParam['Params']).id);
+            const userId = currentUserId(request);
             const data = await request.file();
             if (!data) {
                 return reply.code(400).send({ error: 'Aucun fichier reçu' });
@@ -948,10 +872,7 @@ export default function userRoutes(fastify: FastifyInstance){
             const uploadPath = path.join(__dirname, 'uploads', filename);
             await fs.promises.writeFile(uploadPath, buffer);
             const updateAvatar = await updateUser(userId, 
-                {avatar_url: (process.env.NODE_ENV === "production"
-                    ? "https://"
-                    : "http://") 
-                        + `localhost:3000/uploads/${filename}`});
+                {avatar_url: `/uploads/${filename}`});
             //console.log(`update avatar : ${updateAvatar}`)
             return reply.send({
                 message: 'Fichier uploadé avec succès',
@@ -963,7 +884,7 @@ export default function userRoutes(fastify: FastifyInstance){
             reply.code(500).send({error: `${err}`});
         }
     }),
-    fastify.get('/getMatchHistory/:id', {onRequest : [authenticateToken]}, async(request : FastifyRequest, reply : FastifyReply)=>{
+    fastify.get('/getMatchHistory/:id', async(request : FastifyRequest, reply : FastifyReply)=>{
         try{
             const userId = parseInt((request.params as UserIdParam['Params']).id);
             const matchHistory = await getMatchHistory(userId);
@@ -993,7 +914,7 @@ export default function userRoutes(fastify: FastifyInstance){
     fastify.get('/login/google/callback', async (request: FastifyRequest, reply: FastifyReply) => {
         try {
             const { token } = await fastify.googleOAuth2.getAccessTokenFromAuthorizationCodeFlow(request);
-            let redirect_url : string = process.env.NODE_ENV === "production" ? 'https://localhost:3001/home' : 'http://localhost:3001/home';
+            let redirect_url : string = `${PUBLIC_URL}/home`;
            // console.log(redirect_url);
             // Récupérer les informations de l'utilisateur Google
             const userInfoResponse = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
@@ -1024,7 +945,6 @@ export default function userRoutes(fastify: FastifyInstance){
                 
                 await VerifyUserOnlineStatus(userId);
                 user = await getUserById(userId);
-                redirect_url = process.env.NODE_ENV === "production" ? 'https://localhost:3001/home' : 'http://localhost:3001/home';
             } else {
                 userId = user.id;
                 const TwoFaIsActive = await get2FaOption(userId);
@@ -1039,22 +959,14 @@ export default function userRoutes(fastify: FastifyInstance){
                         veuillez le rentrer dans l'application pour confirmer votre connexion`
                         )
                     //console.log("Réponse de l'envoi d'email:", response);
-                    redirect_url = process.env.NODE_ENV === "production" ? `https://localhost:3001/twofa/${userId}` : `http://localhost:3001/twofa/${userId}`;
+                    redirect_url = `${PUBLIC_URL}/twofa/${userId}`;
                     return reply.redirect(redirect_url);
                 }
                 await VerifyUserOnlineStatus(userId);
             }
             
-            const RefreshToken = fastify.jwt.sign({ id: userId }, { expiresIn: '30d' });
-            const AccessToken = fastify.jwt.sign({ id: userId }, { expiresIn: '15m' });
-            
-            // Définir les cookies
-            reply.setCookie('Refresh_jwt', RefreshToken, {
-                httpOnly: true,
-                secure: false,
-                path: '/',
-                sameSite: 'strict'
-            });
+            // only the refresh cookie is needed: the SPA gets its access token through /refreshToken
+            await issueSession(fastify, reply, userId);
             
             //console.log(`redirected url = ${redirect_url}`);
             reply.redirect(redirect_url);

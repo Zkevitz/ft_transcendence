@@ -5,7 +5,6 @@ WORKDIR /app
 # DEV STAGE
 FROM    base AS dev
 EXPOSE  5173
-EXPOSE  3000
 COPY    ./ ./
 RUN     npm ci
 CMD     ["npx", "pm2-runtime", "start", "ecosystem.config.cjs"]
@@ -16,12 +15,11 @@ COPY    ./ ./
 RUN     npm ci
 RUN     npx tailwindcss -i ./src/frontend/src/styles/input.css -o ./src/frontend/src/styles/output.css --minify
 RUN     cd src/frontend && npx vite build --outDir ../../dist/frontend
-RUN     npx tsc ./src/frontend/server.ts --outDir ./dist/frontend --module NodeNext --target es2023 --moduleResolution nodenext --skipLibCheck
 RUN     npx tsc
 
 # PROD STAGE
 FROM    base AS prod
-EXPOSE  3001
+EXPOSE  3000
 COPY    --from=build app/package*.json                  ./
 COPY    --from=build app/ecosystem.config.cjs           ./
 COPY    --from=build app/dist                           ./dist

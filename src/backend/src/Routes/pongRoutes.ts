@@ -15,6 +15,7 @@ import { getOrCreateCurrentTournament,
             getTournamentPlayers} from "../services/TournamentService.js";
 
 import { GameState } from "./pongGameState.js";
+import { currentUserId, trackUserSocket } from "../auth.js";
 
 const gameStates = new Map<string, GameState>(); // gameState per match_id
 const matchClients = new Map<string, Set<WebSocket>>(); // link socket with matchid
@@ -23,7 +24,10 @@ const keysHeldMap = new Map<string, Map<string, Set<string>>>(); // each match h
 const pongRoutes: FastifyPluginAsync = async (server : any) => 
 {
     server.get("/ws/game", { websocket: true }, (socket : any, request : any) => {
-      const { userId, matchId } = request.query as { userId: string, matchId: string };
+      const { matchId } = request.query as { matchId: string };
+      const userId = currentUserId(request).toString(); // from the token, not from the query
+      // closed on logout / revocation; not at token expiry, so a game is never cut in the middle
+      trackUserSocket(Number(userId), socket);
 
       // init the map with a socket linked to the matchid
       // each socket should have the same game state

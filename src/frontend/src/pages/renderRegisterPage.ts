@@ -90,8 +90,7 @@ export async function renderRegisterPage(mainElement : HTMLElement){
             const escapeUsername = escapeHtml(username);
             const escapeEmail = escapeHtml(email);
             //console.log(escapeUsername, escapeEmail, password, confirmPassword);
-            const avatar_url : string = (process.env.NODE_ENV === "production"
-                ? "https://" : "http://") + "localhost:3000/uploads/alien-svgrepo-com.svg"
+            const avatar_url : string = "/uploads/alien-svgrepo-com.svg"
             try{
                 const User = await userApi.register({username: escapeUsername, email: escapeEmail, password, avatar_url});
                 if(User){
@@ -101,7 +100,7 @@ export async function renderRegisterPage(mainElement : HTMLElement){
                 const socket = await messagingService.getWebSocket();
                 if(!socket){
                   await renderNavBar();
-                  userApi.logout(User.user.id);
+                  userApi.logout();
                   router.navigate('/profil');
                 }
                 authService.setAccessToken(User.AccessToken);
@@ -120,4 +119,4 @@ export async function renderRegisterPage(mainElement : HTMLElement){
             }
         });
     }
-}
+}
